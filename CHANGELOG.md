@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.2.6 — 2026-12-13
+
+### Changed
+
+- **`engines.dsh` 上界从 `<0.4.0-0` 放宽到 `<1.0.0-0`**：`engines.dsh` 与 `dsh.compatibility.dsh` 同步为 `>=0.2.0-rc.1 <1.0.0-0`（下界不变），`dshReleases` 保留 `0.3.0-rc.1: compatible`（此前已标过），版本 0.2.5 → 0.2.6。
+  - 语义：**DSH 0.x 全程**（0.2 / 0.3 / 0.4 … 0.9，含预发布）都允许安装与运行，不再因 DSH 每发一个 minor（0.4、0.5 …）就被判不兼容，也不必再等市场索引约 24 小时刷新；`1.0.0` 起才重新收紧。
+  - 宿主门禁是 `semver.satisfies(version, range, { includePrerelease: true })`：`<1.0.0-0` 能接住 `0.9.x` 的预发布（如 `0.9.0-rc.1`），并排除 `1.0.0` 的所有预发布（`1.0.0-alpha.0` 等）与正式版；注意在 `includePrerelease` 下写 `<1.0.0` 反而会把 1.0.0 的预发布放进来。
+  - 仅元数据与文档改动，运行代码与 0.2.5 完全相同，无需迁移。
+
+### Compatibility
+
+- 代码自查（按 0.3.0 删除/改名清单逐项）：未使用 `ctx.rewind` / rewind Remote、`sessionActivities`、`evaluateState`；`sessionProjections.snapshot` 是主路径，`sessionProjections.cachedSnapshot`、`sessionProjectionCache.cachedSnapshot`、`cachedPredecessorTitle` 只作为 `typeof === 'function'` 特性检测后的**可选回退**出现（`lib/catalog.js`、`lib/worktrees.js`），接口不存在时自动降级，不是硬依赖，因此无需迁移。
+- 宿主门禁复核：`semver@7.8.5` 按宿主语义 `includePrerelease: true` 验证 `>=0.2.0-rc.1 <1.0.0-0`：`0.2.1-rc.5`、`0.3.0-rc.1`、`0.9.0-rc.1`、`0.9.9` 全部通过；`1.0.0-alpha.0`、`1.0.0` 被拒。
+- `npm test`（`node --test`）164/164 全绿；`node --check` 入口与 `lib` 全部通过。
+- 相关文档：[docs/RELEASE-CHECKLIST-0.2.6.md](docs/RELEASE-CHECKLIST-0.2.6.md)。
+
 ## 0.2.5 — 2026-12-13
 
 ### Added
