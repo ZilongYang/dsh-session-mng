@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.2.5 — 2026-12-13
+
+### Added
+
+- **补齐并维护 `engines.dsh` 兼容声明**。DSH 自 `0.2.1-alpha.3` 起，插件兼容性**只按插件自己的 `engines.dsh`** 判定（`peerDependencies` 不参与），没写 `engines.dsh` 的包不做兼容性限制；本插件此前只有 `engines.node`，所以从不告警，但也没有任何兼容性声明。现在声明：
+  - `engines.dsh` = `>=0.2.0-rc.1 <0.4.0-0`（保留 `engines.node >=20.3`）；
+  - `dsh.compatibility.dsh` 同步为同一范围；
+  - `dsh.compatibility.dshReleases` 补 `0.3.0-rc.1: compatible`。
+  范围覆盖 `0.2.0-rc.1` 起的 0.2.x / 0.3.x（含 `0.3.0-rc.1` 与 `0.3.0`）；`<0.4.0-0` 的上界能一次排除 0.4.0 的所有预发布（`0.4.0-0`、`0.4.0-alpha.0` …）与正式版。
+
+### Compatibility
+
+- 实测宿主 DSH `0.3.0-rc.1`（桌面 App，2026-12-13）：设置页、整段标题生成、归档/恢复、跨工作区移动、归档删除均正常；**164 个测试全绿**。
+- 代码自查：插件用 `export const inject = ['webServer', …]` 与 `ctx.slots.inject('settings.section')`，不涉及 DSH 0.3.0 删除/改名的 API（`ctx.rewind`、`sessionActivities`、`sessionProjections` 的 `checkpoint`/`restore`/`hydrate`/`cachedSnapshot`、`cachedPredecessorTitle`、`evaluateState`），无需改代码。
+- 宿主门禁按 `semver.satisfies(version, range, { includePrerelease: true })` 判定，所以 `0.3.0-rc.1` 这类预发布能被该范围接住；若按默认（不带 `includePrerelease`）的 node-semver 语义，预发布只在同 `major.minor.patch` 的比较器下放行，会误判为不兼容。
+- 相关文档：[docs/RELEASE-CHECKLIST-0.2.5.md](docs/RELEASE-CHECKLIST-0.2.5.md)。
+
 ## 0.2.4 — 2026-11-15
 
 ### Changed

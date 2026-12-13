@@ -1,6 +1,12 @@
 # Roadmap
 
-> 当前：`0.2.4` **已发布**（npm latest / tag `v0.2.4` / GitHub Release，2026-11-15；实机验证：`/preview` 返回 `skipped=7`、`/worktrees` 返回 `supported:true`）：消息口径修复（标题/最近消息只认真实对话）+ 归档 × 工作树安全网（命中工作树才弹确认、恢复与详情页提示、`POST /worktrees`）。164 测试全绿，依据 [docs/COMPAT-2026-11-15-dsh-0.2.2-rc.3.md](docs/COMPAT-2026-11-15-dsh-0.2.2-rc.3.md) 与 [docs/PLAN-2026-11-15.md](docs/PLAN-2026-11-15.md)。`0.2.3` 已发布（npm latest / tag `v0.2.3` / Release，2026-11-06）：工作区归属自检 + 一键归位（左侧栏只渲染工作区账本，账本漏登记时用按钮 attachSession 补回；纯账本写、不改日志）。1 次实机验收：点按钮后左侧栏即时出现、账本 10→12。`0.2.2` 已发布（npm latest / tag `v0.2.2` / Release，2026-11-05）：DSH 0.2.2 的独立 fork 适配 + 投影读取迁移 + 移除「刷新页面」按钮。依据 [docs/COMPAT-2026-11-05-dsh-0.2.2-rc.1.md](docs/COMPAT-2026-11-05-dsh-0.2.2-rc.1.md) 与 [docs/PLAN-2026-11-05-dsh-0.2.2-compat.md](docs/PLAN-2026-11-05-dsh-0.2.2-compat.md)。
+> 当前：`0.2.5` **已实现、待子龙验收后发布**（2026-12-13）：补齐并维护 `engines.dsh` 兼容声明（`>=0.2.0-rc.1 <0.4.0-0`，覆盖 `0.3.0-rc.1` 与 `0.3.0`，排除 0.4.0 全系预发布与正式版），`dsh.compatibility` 同步。已在 DSH `0.3.0-rc.1` 桌面版实测正常，164 测试全绿，见 [docs/RELEASE-CHECKLIST-0.2.5.md](docs/RELEASE-CHECKLIST-0.2.5.md)。`0.2.4` 已发布（npm latest / tag `v0.2.4` / GitHub Release，2026-11-15；实机验证：`/preview` 返回 `skipped=7`、`/worktrees` 返回 `supported:true`）：消息口径修复（标题/最近消息只认真实对话）+ 归档 × 工作树安全网（命中工作树才弹确认、恢复与详情页提示、`POST /worktrees`）。164 测试全绿，依据 [docs/COMPAT-2026-11-15-dsh-0.2.2-rc.3.md](docs/COMPAT-2026-11-15-dsh-0.2.2-rc.3.md) 与 [docs/PLAN-2026-11-15.md](docs/PLAN-2026-11-15.md)。`0.2.3` 已发布（npm latest / tag `v0.2.3` / Release，2026-11-06）：工作区归属自检 + 一键归位（左侧栏只渲染工作区账本，账本漏登记时用按钮 attachSession 补回；纯账本写、不改日志）。1 次实机验收：点按钮后左侧栏即时出现、账本 10→12。`0.2.2` 已发布（npm latest / tag `v0.2.2` / Release，2026-11-05）：DSH 0.2.2 的独立 fork 适配 + 投影读取迁移 + 移除「刷新页面」按钮。依据 [docs/COMPAT-2026-11-05-dsh-0.2.2-rc.1.md](docs/COMPAT-2026-11-05-dsh-0.2.2-rc.1.md) 与 [docs/PLAN-2026-11-05-dsh-0.2.2-compat.md](docs/PLAN-2026-11-05-dsh-0.2.2-compat.md)。
+
+## 0.2.5 — implemented (awaiting acceptance + publish)
+
+- 元数据：`package.json` 补 `engines.dsh = >=0.2.0-rc.1 <0.4.0-0`（保留 `engines.node >=20.3`）；`dsh.compatibility.dsh` 同步；`dshReleases` 补 `0.3.0-rc.1: compatible`；版本 0.2.5。
+- 语义：宿主自 0.2.1-alpha.3 起只看插件自己的 `engines.dsh`（`peerDependencies` 忽略）；`<0.4.0-0` 一次排除 0.4.0 的全部预发布与正式版。
+- 实测 DSH 0.3.0-rc.1（桌面）：设置页、标题生成、归档/恢复、跨工作区移动、归档删除正常；164 测试全绿；未打 tag / 未 push / 未 publish，见 [docs/RELEASE-CHECKLIST-0.2.5.md](docs/RELEASE-CHECKLIST-0.2.5.md)。
 
 ## 0.2.4 — delivered (published)
 

@@ -103,7 +103,8 @@ Host route (lib/api.js) ──► service (lib/service.js)
 
 | 项 | 说明 |
 |---|---|
-| 实测宿主 | DSH `0.2.2-rc.3`（桌面 App 与全局 CLI，2026-11-15 复核）；`0.2.2-rc.2`、`0.2.2-rc.1`、`0.2.1-rc.5`、`0.2.1-rc.3`、`0.2.1-rc.2` 也已验证 |
+| 实测宿主 | DSH `0.3.0-rc.1`（桌面 App，2026-12-13 复核：设置页、标题生成、归档/恢复、跨工作区移动、归档删除均正常）；此前 `0.2.2-rc.3`（桌面 App 与全局 CLI）、`0.2.2-rc.2`、`0.2.2-rc.1`、`0.2.1-rc.5`、`0.2.1-rc.3`、`0.2.1-rc.2` 也已验证 |
+| 兼容声明（`engines.dsh`） | `>=0.2.0-rc.1 <0.4.0-0`（0.2.5 起）。DSH 自 `0.2.1-alpha.3` 起，插件兼容性**只按插件自己的 `engines.dsh`** 判定，`peerDependencies` 不参与；没写 `engines.dsh` 的包不做兼容性限制。范围覆盖 `0.2.0-rc.1` 起的 0.2.x / 0.3.x（含 `0.3.0-rc.1` 与 `0.3.0`），`<0.4.0-0` 把 0.4.0 的预发布与正式版全部拒之门外。`dsh.compatibility.dsh` 与 `dshReleases` 是给自有市场/文档的镜像，宿主运行时不读取 |
 | Node | `>=20.3` 可运行总览/标题/归档/删除；**移动** 需要 `node:zlib` 的 Zstandard 支持（Node `>=22.15`，当前 Desktop 运行时为 Node 24.21） |
 | 会话后端 | 移动/删除只支持本地 JSONL 后端（`sessionPersistence.locate`）；其他后端仍可用总览/标题/归档/恢复 |
 | 官方依赖 | 无 runtime 依赖；只使用 `ctx` 服务 |
@@ -117,6 +118,7 @@ Host route (lib/api.js) ──► service (lib/service.js)
 - 写盘前做特性检测；接口形状变化时直接拒绝移动并返回 `unsupported-registry`，不会留下半移动状态。
 - 移动/删除都有回滚；极端情况下返回 `manual-recovery`，并在错误 details 中给出源目录、目标目录和备份目录。
 - 兼容性只声明到实测版本；升级 DSH 后请先跑一遍 `npm test` 与本文的实机验收清单。
+- 宿主对 `engines.dsh` 的判定用 `semver.satisfies(version, range, { includePrerelease: true })`，所以 `0.3.0-rc.1` 这类预发布能落进 `>=0.2.0-rc.1 <0.4.0-0`；`<0.4.0-0` 的上界保证 `0.4.0-0` 及其后的任何 0.4.0 预发布/正式版都被拒。宿主版本超出该范围时，插件管理器会直接提示不兼容。
 
 ## 配置（可选）
 
@@ -161,6 +163,7 @@ npm --cache /tmp/dsh-npm-cache pack --dry-run
 
 ## 当前状态与下一步
 
+- `0.2.5`（本版，待子龙验收后发布）：**补齐并维护 `engines.dsh` 兼容声明** `>=0.2.0-rc.1 <0.4.0-0`（此前只有 `engines.node`，宿主从不做兼容性门禁）；`dsh.compatibility.dsh` 同步、`dshReleases` 补 `0.3.0-rc.1: compatible`。已在 DSH `0.3.0-rc.1` 桌面版实测：设置页、标题生成、归档/恢复、跨工作区移动、归档删除均正常；164 个测试全绿。见 [发布检查清单](docs/RELEASE-CHECKLIST-0.2.5.md)。
 - `0.2.4` 已发布到 npm / GitHub / Release（2026-11-15）：**消息口径修复**——「最近消息」与整段标题不再把系统注入（运行时提醒、时间上下文、技能目录、记忆快照、通知）当用户消息（实测 120 个日志里 1005 条 `user/message` 仅 32% 是真人输入）；**归档 × 工作树安全网**——命中工作树时归档前弹一次确认，恢复后与详情页提示检出目录已被删除，新增只读路由 `POST /worktrees`。164 个测试全绿，见 [兼容性核查](docs/COMPAT-2026-11-15-dsh-0.2.2-rc.3.md) 与 [实施计划](docs/PLAN-2026-11-15.md)。
 - `0.2.3` 已发布到 npm / GitHub / Release（2026-11-06）：新增**工作区归属自检 + 一键归位**——左侧栏只渲染工作区账本里的会话，账本漏登记时会出现「右边有、左边没有」，现在会话管理页会检测并用一个按钮把会话挂回 `cwd` 对应的账本（纯账本写、不改日志，live/archived 都安全）；宿主列表仍缺时会明确提示需重启。实机验收：点按钮后左侧栏**即时**出现，账本 `sessionIds` 10 → 12。144 个测试全绿，见 [发布检查清单](docs/RELEASE-CHECKLIST-0.2.3.md)。
 - `0.2.2` 已发布到 npm / GitHub / Release（2026-11-05）：**移除「刷新页面」按钮**（跨工作区移动后请手动刷新页面；该一键刷新已挪到自用的 zTools 插件的设置页）；**适配 DSH 0.2.2 的「独立 fork」变化**——普通 fork 不再写 `parentSession`，插件改用 `isSeeded` 兜底识别分支：新分支显示「分支」徽标 + 「来源未记录」、允许单独移动，历史分支行为不变；`sessionProjections` 读取从已废弃的 `cachedSnapshot()` 迁到 `snapshot()`；兼容矩阵增加 `0.2.2-rc.1` / `0.2.1-rc.5`。136 个测试全绿。见 [兼容性核查](docs/COMPAT-2026-11-05-dsh-0.2.2-rc.1.md) 与 [实施计划](docs/PLAN-2026-11-05-dsh-0.2.2-compat.md)。
@@ -176,6 +179,7 @@ npm --cache /tmp/dsh-npm-cache pack --dry-run
 ## 文档索引
 
 - [接手说明（2026-10-27）](docs/HANDOVER-2026-10-27.md)
+- [0.2.5 发布检查清单（engines.dsh 声明）](docs/RELEASE-CHECKLIST-0.2.5.md)
 - [接手说明（0.2.0 之后）](docs/HANDOVER-2026-10-29.md)
 - [DSH 0.2.2-rc.3 兼容性核查（0.2.4）](docs/COMPAT-2026-11-15-dsh-0.2.2-rc.3.md)
 - [0.2.4 实施计划（消息口径 + 归档工作树安全网）](docs/PLAN-2026-11-15.md)

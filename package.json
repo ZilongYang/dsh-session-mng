@@ -1,6 +1,6 @@
 {
   "name": "dsh-session-mng",
-  "version": "0.2.4",
+  "version": "0.2.5",
   "type": "module",
   "description": "Session management for DeepSeek Harness: one Settings page for every session — whole-session title generation, archive/restore, cross-workspace move, and permanent deletion of archived sessions.",
   "license": "MIT",
@@ -27,7 +27,8 @@
     "cordis"
   ],
   "engines": {
-    "node": ">=20.3"
+    "node": ">=20.3",
+    "dsh": ">=0.2.0-rc.1 <0.4.0-0"
   },
   "scripts": {
     "test": "node --test"
@@ -69,14 +70,15 @@
       ]
     },
     "compatibility": {
-      "dsh": ">=0.2.0-rc.1 <0.3.0-0",
+      "dsh": ">=0.2.0-rc.1 <0.4.0-0",
       "dshReleases": {
         "0.2.1-rc.2": "compatible",
         "0.2.1-rc.3": "compatible",
         "0.2.1-rc.5": "compatible",
         "0.2.2-rc.1": "compatible",
         "0.2.2-rc.2": "compatible",
-        "0.2.2-rc.3": "compatible"
+        "0.2.2-rc.3": "compatible",
+        "0.3.0-rc.1": "compatible"
       }
     }
   }
