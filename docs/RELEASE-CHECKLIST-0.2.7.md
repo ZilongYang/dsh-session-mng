@@ -42,7 +42,7 @@
 
 - [x] `npm test`（`node --test`）：**166 / 166 全绿**（新增 2 条；原 164 条全部保留通过）。
 - [x] `node --check index.js client.js lib/*.js`：通过。
-- [x] `npm pack --dry-run`：53 files，packed 685,908 B / unpacked 1,149,517 B，版本 `0.2.7`。
+- [x] `npm pack --dry-run`：当时 53 files，packed 685,908 B / unpacked 1,149,517 B；加入本清单后的正式发布 tarball 为 **54 files**，packed 688.3 kB / unpacked 1,155,690 B。
 - [x] 真实数据只读回放（临时脚本直接调 `createService`，不改 `~/.dsh`）：
   - 修复前：zilong 工作区默认页 81 行，其中 14 行是「未命名」空壳；`blanks` 不含它们；
   - 修复后：默认页 67 行（14 条未命名全部隐藏）；`blank=1` 时可见 104 行；`blanks()` 含全部可判定的空会话；
@@ -52,10 +52,10 @@
 
 ## C. 发布
 
-- [ ] Git：commit、push `main`、annotated tag `v0.2.7`、GitHub Release。
-- [ ] `npm publish`，回读 `npm view dsh-session-mng version` = `0.2.7`。
-- [ ] 站点 `dsh.zlmix.com/session-mng/` 同步 0.2.7（npm 发布后）。
-- [ ] 回填本清单 C 段与 README「当前状态」、ROADMAP 的已发布结果。
+- [x] Git：commit `a66e9d6`（`fix: classify blank sessions from logs when projection cache lacks metadata (0.2.7)`），push `main`（`07c158c..a66e9d6`），annotated tag `v0.2.7`（tag 对象 `ca9e39b`），GitHub Release <https://github.com/ZilongYang/dsh-session-mng/releases/tag/v0.2.7>。
+- [x] `npm publish --access public`：`+ dsh-session-mng@0.2.7`；registry 回读 `dist-tags.latest = 0.2.7`、`time['0.2.7'] = 2026-12-23T11:14:17.643Z`、`shasum e15e4fbfa3308cb6f48b39c7324a81b1ebc1d5e7`、`integrity sha512-ov9zhFQtnoartNcBg/aPjqnB42vcQfbwdMRN3uwYRELB5o3Z2qzlpSUpIU4MIFikACTbP3Z9WifU77lhulp+YQ==`、54 files / unpacked 1,155,690 B；直下 tarball 的 sha1/sha512 与 registry 一致。npm 发布后 packument/tarball 有传播延迟（约 2 分钟 / 3 分多钟），已轮询等到 tarball 200 再确认。
+- [ ] 站点 `dsh.zlmix.com/session-mng/` 同步 0.2.7（站点工作区已改好并自检 0 error / 0 warning；待子龙确认后 `publish.sh`）。
+- [x] 回填本清单 C 段与 README「当前状态」、ROADMAP 的已发布结果（站点结果待站点发布后补）。
 
 ## D. 已知口径
 
