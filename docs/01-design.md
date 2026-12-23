@@ -255,6 +255,8 @@ targetDir  = dirname(locate({id, cwd: target.path}))
 
 两个 seam 都是版本敏感点：`headers` 必须是 Map、投影缓存服务可 `ctx.get('sessionProjectionCache')`。任一缺失时 `catalogAvailable()` 为 false，`service.catalogFor()` 走 `createLegacyCatalogCache`（`buildState` + 30 s TTL）；返回结构完全相同，只有 `source: "legacy"` 和成本不同。
 
+**旧缓存缺 `sessionListMetadata` 的兜底（0.2.7）**：DSH 升级前写下的投影缓存没有 `blank` 字段，`fromContext` 只能给出 `blank: false, blankKnown: false`（未知绝不当空会话隐藏，否则可能藏掉真实对话）。但未知行若按普通行显示，旧空壳会变成「未命名」垃圾行，也不进 `/blanks`。`service.catalogFor()` 在 catalog 建好后对 `blankKnown === false` 的行调用 `readLogStartedBatch()`：`persistence.locate()` 定位当前代日志，流式解压（Zstd 多帧）并搜 `"type":"turn/start"`，命中即停；**有 `turn/start` ⇒ 非空、`blank: false`；读完都没有 ⇒ `blank: true`**，与宿主 `sessionListMetadata` 的折叠规则一致。结果写回 catalog row（`blankKnown: true`）后再过滤/计数，因此 `overview`、`sessions`、`search`、`blanks` 的计数与清理按钮全部一致。`blank=false` 的答案在进程内永久复用；`blank=true` 的答案 30 s 后重新扫描（会话可能刚收到第一条提示词）。读不到/解不开日志时保持未知并可见，不猜空。该兜底只发生在缓存缺字段时；正常缓存路径仍是零会话日志 IO。
+
 ### 14.2 分页、排序与分支
 
 - 过滤：tab / workspaceId（或 ungrouped）/ query / blank / subagents 全部在 Host 完成；`showBlank=false` 时在分页前剔除空会话。

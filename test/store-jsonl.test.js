@@ -9,6 +9,8 @@ import {
   currentLogFile,
   dirSize,
   readHeader,
+  readLogStarted,
+  readLogStartedBatch,
   removeStagedDelete,
   restoreStagedDelete,
   rewriteHeaderCwd,
@@ -138,4 +140,54 @@ test('dirSize sums nested files', async () => {
   await writeFile(join(nested, 'two.txt'), '123')
   assert.equal(await dirSize(nested), 8)
   await rm(base, { recursive: true, force: true })
+})
+
+test('readLogStarted tells blank logs from started ones', { skip: !HAS_ZSTD }, async () => {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-session-mng-blank-'))
+  try {
+    const root = join(base, 'sessions')
+    const header = (id) =>
+      JSON.stringify({ type: 'session', version: 4, id, createdAt: 1, cwd: '/tmp', isSeeded: false })
+    const writeZstd = async (id, lines) => {
+      const dir = join(root, id)
+      await mkdir(dir, { recursive: true })
+      await writeFile(join(dir, 'session.v4.jsonl.zstd'), Buffer.concat(lines.map((line) => frame(`${line}\n`))))
+    }
+    // A quoted marker inside message text is escaped by JSON and must not match.
+    const quote = 'text with "type":"turn/start" in it'
+    await writeZstd('blank-1', [
+      header('blank-1'),
+      JSON.stringify({ type: 'user/message', seq: 0, time: 1, data: { content: [{ type: 'text', text: quote }] } }),
+    ])
+    // Long payload first: the marker sits past several stream chunks and frames.
+    await writeZstd('started-1', [
+      header('started-1'),
+      JSON.stringify({ type: 'user/message', seq: 0, time: 1, data: { content: [{ type: 'text', text: 'x'.repeat(200_000) }] } }),
+      JSON.stringify({ type: 'turn/start', seq: 1, time: 2, data: { turn: 1 } }),
+    ])
+    const plainDir = join(root, 'plain-1')
+    await mkdir(plainDir, { recursive: true })
+    await writeFile(
+      join(plainDir, 'session.v4.jsonl'),
+      `${header('plain-1')}\n${JSON.stringify({ type: 'turn/start', seq: 0, time: 2, data: { turn: 1 } })}\n`,
+    )
+    const persistence = {
+      locate({ id }) {
+        return { kind: 'jsonl', path: join(root, id, id === 'plain-1' ? 'session.v4.jsonl' : 'session.v4.jsonl.zstd') }
+      },
+    }
+    assert.equal(await readLogStarted(persistence, 'blank-1', '/tmp'), false)
+    assert.equal(await readLogStarted(persistence, 'started-1', '/tmp'), true)
+    assert.equal(await readLogStarted(persistence, 'plain-1', '/tmp'), true)
+    assert.equal(await readLogStarted(persistence, 'gone-1', '/tmp'), undefined)
+
+    const batch = await readLogStartedBatch(persistence, [
+      { id: 'blank-1', cwd: '/tmp' },
+      { id: 'started-1', cwd: '/tmp' },
+      { id: 'gone-1', cwd: '/tmp' },
+    ])
+    assert.deepEqual([...batch], [['blank-1', false], ['started-1', true]])
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
 })

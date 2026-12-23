@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.7 — 2026-12-23
+
+### Fixed
+
+- **旧投影缓存缺 `sessionListMetadata` 时，空会话被当成普通「未命名」会话**。DSH 升级前写下的持久投影缓存没有 `blank` 字段，catalog 对这种行只能报告 `blank: false, blankKnown: false`：它们出现在会话管理默认列表（显示为「未命名」），却不计入 `overview` 的空会话数，也不进 `blanks` 的 id 列表 —— 「归档空会话（N）」「清理空会话（N）」都漏掉它们。
+  - 修复：`catalogFor()` 对 `blankKnown === false` 的行流式读当前会话日志（明文 JSONL 与 Zstd 多帧），按与宿主相同的规则找第一个 `"type":"turn/start"`：命中 → 非空（`blank: false`）；读到 EOF 未命中 → 空会话（`blank: true`）。回填后再进入过滤/计数/按钮，`overview`、`sessions`、`search`、`blanks` 口径一致。
+  - 空会话结论 30 秒后重查（会话可能刚收到第一条提示词）；非空结论进程内永久复用；归档/恢复/移动/删除等使读缓存失效时一并清空。读不到或解不开日志保持未知并可见，不猜空。正常缓存路径仍是零会话日志 IO。
+  - 实测 DSH 0.3.0-rc.4 桌面版：`归档空会话（25）` + `清理空会话（17）` = 已隐藏的 42 个空会话；全部 305 / 活跃 261 / 已归档 44 与总览 347 / 已归档 61 / 已隐藏 42 自洽。
+  - 相关文档：[docs/RELEASE-CHECKLIST-0.2.7.md](docs/RELEASE-CHECKLIST-0.2.7.md)。
+
+### Compatibility
+
+- `npm test`（`node --test`）166 / 166 全绿；新增空日志扫描（明文、Zstd 多帧、长消息跨块、消息文本里转义引号不误判）与「旧缓存缺字段 → 日志兜底 → 分类/按钮一致」两条测试。
+- 宿主兼容声明不变（`engines.dsh` `>=0.2.0-rc.1 <1.0.0-0`）；`dsh.compatibility.dshReleases` 补 `0.3.0-rc.4: compatible`。
+
 ## 0.2.6 — 2026-12-13
 
 ### Changed

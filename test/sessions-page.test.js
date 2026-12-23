@@ -39,10 +39,14 @@ function makeHost(options = {}) {
     })
     const values = {
       title: spec.title ?? '',
-      sessionListMetadata: {
-        blank: spec.blank === true,
-        lastPromptAt: spec.updatedAt ?? spec.createdAt,
-      },
+      ...(spec.listMetadata === false
+        ? {}
+        : {
+            sessionListMetadata: {
+              blank: spec.blank === true,
+              lastPromptAt: spec.updatedAt ?? spec.createdAt,
+            },
+          }),
     }
     cacheBlocks.set(spec.id, { asOfSeq: 1, values })
     snapshots.push({
@@ -236,6 +240,62 @@ test('blank rows are removed before pagination', async () => {
   const blank = withBlank.rows.find((row) => row.id === 'z1')
   assert.equal(blank.blank, true)
   assert.equal(blank.blankKnown, true)
+})
+
+test('stale projection caches: a log scan restores blank classification', async () => {
+  const base = await mkdtemp(join(tmpdir(), 'dsh-session-mng-unknown-'))
+  try {
+    const root = join(base, 'sessions')
+    const logFor = (cwd, id) => join(root, encodeSegment(cwd), encodeSegment(id), 'session.v4.jsonl')
+    const writeLog = async (id, events) => {
+      const file = logFor('/x', id)
+      await mkdir(join(root, encodeSegment('/x'), encodeSegment(id)), { recursive: true })
+      const lines = [
+        JSON.stringify({ type: 'session', version: 4, id, createdAt: 1, cwd: '/x', isSeeded: false }),
+        ...events.map((event) => JSON.stringify(event)),
+      ]
+      await writeFile(file, `${lines.join('\n')}\n`)
+    }
+    // Both rows predate the host's sessionListMetadata projection, so their
+    // cached block has no blank flag. Only the log can settle blankness.
+    await writeLog('stale-blank', [
+      { type: 'user/message', seq: 0, time: 1, data: { content: [{ type: 'text', text: 'before first turn' }] } },
+      { type: 'approval/policy', seq: 1, time: 2, data: { policy: 'ask' } },
+    ])
+    await writeLog('stale-started', [
+      { type: 'turn/start', seq: 0, time: 1, data: { turn: 1 } },
+      { type: 'user/message', seq: 1, time: 2, data: { content: [{ type: 'text', text: 'hello' }] } },
+    ])
+    const specs = [
+      { id: 'stale-blank', workspace: 'x', cwd: '/x', createdAt: 1, updatedAt: 1, title: '', listMetadata: false },
+      { id: 'stale-started', workspace: 'x', cwd: '/x', createdAt: 2, updatedAt: 2, title: '', listMetadata: false },
+    ]
+    const host = makeHost({
+      root,
+      sessions: specs,
+      workspaces: [{ id: 'x', path: '/x', sessionIds: ['stale-blank', 'stale-started'] }],
+      logPathFor: logFor,
+    })
+    const service = createService(host.ctx, normalizeConfig())
+
+    const page = await service.sessions({ workspaceId: 'x', limit: '10' })
+    assert.deepEqual(page.rows.map((row) => row.id), ['stale-started'])
+    assert.equal(page.rows[0].blankKnown, true)
+    assert.equal(page.rows[0].blank, false)
+
+    const withBlank = await service.sessions({ workspaceId: 'x', limit: '10', blank: '1' })
+    assert.equal(withBlank.total, 2)
+    const blank = withBlank.rows.find((row) => row.id === 'stale-blank')
+    assert.equal(blank.blankKnown, true)
+    assert.equal(blank.blank, true)
+
+    // The cleanup buttons read this list; the old cache kept it empty.
+    const blanks = await service.blanks({})
+    assert.deepEqual(blanks.unarchivedIds, ['stale-blank'])
+    assert.equal(blanks.archivedIds.length, 0)
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
 })
 
 test('subagent rows join the page only when asked for', async () => {
