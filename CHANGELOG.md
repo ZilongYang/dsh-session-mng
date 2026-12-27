@@ -8,8 +8,8 @@
   - 新增 `lib/workspace-compat.js`：每次调用按宿主形状特性检测（存在 `environments.mainDirectory` 且有 `defaultEnvironmentId` 走 0.4，否则回退到 0.3 的 `workspace.path` / `workspace.status()`）；未知环境或检测失败报 `missing-dir`，不崩溃也不返回 `undefined` 路径。
   - `lib/catalog.js`、`lib/state.js`：工作区列表的 `path`/`status` 改由兼容层解析；`workspaceByPath` 只用解析后的路径建索引。
   - `lib/service.js`：跨工作区移动的目标路径/状态检查、移动结果 `cwd.to`、移动校验与回滚的 `sourcePath`、repair 的 `workspace-missing` 判定与错误详情，全部改走兼容层。
-  - `lib/workspace-sync.js`：`canReconcileMove` 在 0.4（无 `host.rememberSessionPath`、有 `environments`）同样放行并为真；`reconcileMove` 仅在 0.3 才写 `rememberSessionPath`，0.4 走 headers 缓存 + 实体 `attachSession/detachSession`；`findWorkspaceByPath` 用兼容路径匹配。
-  - `npm test`（`node --test`）174/174 全绿（新增 8 条：0.3/0.4 两条分支的 `workspacePath`/`workspaceStatus`、0.4 形状下 catalog/state/overview 一致、repair 可用/缺失、0.4 真实移动与目标缺失拒绝、0.3+0.4 workspace-sync）。
+  - `lib/workspace-sync.js`：`canReconcileMove` 在 0.4（无 `host.rememberSessionPath`、有 `environments`）同样放行并为真；`reconcileMove` 仅在 0.3 才写 `rememberSessionPath`，0.4 走 headers 缓存 + 实体 `attachSession/detachSession`；`findWorkspaceByPath` 用兼容路径匹配。**跨工作区移动在 0.4 上改为先 `source.detachSession(id)` 再 `target.attachSession(id)`**（0.4 的 `attachSession` 会以 `WorkspaceSessionOwnedError`/`WORKSPACE_SESSION_OWNED` 拒绝仍被旧工作区记账的会话），0.3 保持原「先 attach 后 detach」顺序；同一工作区移动只刷新 headers 缓存，不调实体方法；0.4 先 detach 后 attach 被拒时把会话 re-attach 回源工作区，回滚路径在两代上都能把会话还原到源工作区。
+  - `npm test`（`node --test`）**180/180 全绿**（0.4 新增：detach-first 顺序、目标已记账时 `WORKSPACE_SESSION_OWNED` 负例、attach 被拒后源工作区账本还原、0.3 attach-then-detach 不回归、子代理整枝移动逐个成员先 detach 再 attach、同工作区不动账本）。
 
 ## 0.2.7 — 2026-12-23
 

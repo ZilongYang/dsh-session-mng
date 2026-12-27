@@ -155,18 +155,23 @@ targetDir  = dirname(locate({id, cwd: target.path}))
    写临时文件 → fsync → rename（mode 0600）
 4. 复核 header == {...oldHeader, cwd: target.path}；readSession 成功且事件数 == 原始数
 5. registry.headers.set(id, newHeader)
-   registry.host.rememberSessionPath(id, target.path)
+   registry.host.rememberSessionPath(id, target.path)      // 0.3 only；0.4 无此缓存
    registry.invalidSessionPaths.delete(id)
-   await target.attachSession(id)         // 公开 API
-   await source?.detachSession(id)        // 公开 API
+   // 0.4（Workspace v3）：attachSession 拒绝已被其他工作区记账的会话
+   //   （WorkspaceSessionOwnedError / WORKSPACE_SESSION_OWNED），先 detach 旧工作区，再 attach 目标
+   if (0.4) await source.detachSession(id)   // 0.4 先 detach
+   await target.attachSession(id)            // 公开 API
+   if (0.3) await source.detachSession(id)   // 0.3 保持原顺序：先 attach 后 detach
 6. rm(backupDir)
 ```
+
+同一工作区移动（source.id === target.id）：只更新 `headers` 缓存，不再调 `attachSession`/`detachSession`。
 
 ### 8.3 回滚
 
 步骤 2–5 任一失败：
 
-1. 若 `target.attachSession` 已成功，`target.detachSession(id)`。
+1. 若 `target.attachSession` 已成功，`target.detachSession(id)`；0.4 先 detach 后 attach 失败时，把会话 re-attach 回 `source`（0.4 下 `source.attachSession` 前目标工作区已不存在该记账，幂等 detach 无影响）。
 2. 恢复 registry 缓存：`headers.set(oldHeader)`、`rememberSessionPath(source.path)`。
 3. `rm(targetDir)`。
 4. `rename(backupDir, sourceDir)`（EXDEV 则 cp+rm）。

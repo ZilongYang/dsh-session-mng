@@ -238,6 +238,12 @@ function makeRegistry(workspaces, archived = [], options = {}) {
  * Rewrap 0.3-shaped workspaces as the 0.4 host serves them: no `path` /
  * `status()` on the entity, a `defaultEnvironmentId` instead, and the
  * directory facts answered by `registry.environments`.
+ *
+ * 0.4 also enforces one-owner membership: `attachSession` rejects a session
+ * another workspace still accounts with `WorkspaceSessionOwnedError`
+ * (`WORKSPACE_SESSION_OWNED`), so a move on this shape only succeeds when the
+ * source is detached first. That is the shape the real 0.4 host served when
+ * moving between workspaces failed.
  */
 function modernRegistryFor(workspaces, archived = [], options = {}) {
   let archivedIds = [...archived]
@@ -259,8 +265,25 @@ function modernRegistryFor(workspaces, archived = [], options = {}) {
       get sessionIds() {
         return legacy.sessionIds
       },
-      attachSession: (sessionId) => legacy.attachSession(sessionId),
-      detachSession: (sessionId) => legacy.detachSession(sessionId),
+      async attachSession(sessionId) {
+        if (legacy.sessionIds.includes(sessionId)) return
+        for (const [ownerId, other] of byId) {
+          if (ownerId !== entity.id && other.sessionIds.includes(sessionId)) {
+            const error = new Error(
+              `cannot attach session '${sessionId}': workspace '${ownerId}' already accounts it`,
+            )
+            error.name = 'WorkspaceSessionOwnedError'
+            error.code = 'WORKSPACE_SESSION_OWNED'
+            error.sessionId = sessionId
+            error.ownerId = ownerId
+            throw error
+          }
+        }
+        legacy.sessionIds = [sessionId, ...legacy.sessionIds]
+      },
+      async detachSession(sessionId) {
+        legacy.sessionIds = legacy.sessionIds.filter((candidate) => candidate !== sessionId)
+      },
     }
     byId.set(entity.id, entity)
   }
@@ -396,6 +419,123 @@ test('move refuses a 0.4 target whose environment directory is unavailable', { s
         error.details.path === fixture.newCwd,
     )
     assert.ok(await currentLogFile(fixture.sourceDir))
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('0.4 move detaches the source before attaching the target', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const calls = []
+    const modern = modernRegistryFor([fixture.oldWorkspace, fixture.newWorkspace])
+    for (const legacy of [fixture.oldWorkspace, fixture.newWorkspace]) {
+      const entity = modern.byId.get(legacy.id)
+      const attach = entity.attachSession
+      const detach = entity.detachSession
+      entity.attachSession = async (sessionId) => {
+        calls.push(['attach', entity.id, sessionId])
+        return attach.call(entity, sessionId)
+      }
+      entity.detachSession = async (sessionId) => {
+        calls.push(['detach', entity.id, sessionId])
+        return detach.call(entity, sessionId)
+      }
+    }
+    const ctx = { ...fixture.ctx, workspaceRegistry: modern.registry }
+    const service = createService(ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    const result = await service.move([fixture.id], 'w-new')
+    assert.equal(result.totals.succeeded, 1, JSON.stringify(result))
+    assert.deepEqual(calls, [
+      ['detach', 'w-old', fixture.id],
+      ['attach', 'w-new', fixture.id],
+    ])
+    assert.deepEqual(fixture.oldWorkspace.sessionIds, [])
+    assert.deepEqual(fixture.newWorkspace.sessionIds, [fixture.id])
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('0.4 negative: attaching a session another workspace still accounts is WORKSPACE_SESSION_OWNED', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const modern = modernRegistryFor([fixture.oldWorkspace, fixture.newWorkspace])
+    const target = modern.byId.get('w-new')
+    await assert.rejects(target.attachSession(fixture.id), (error) => {
+      assert.equal(error.name, 'WorkspaceSessionOwnedError')
+      assert.equal(error.code, 'WORKSPACE_SESSION_OWNED')
+      assert.equal(error.ownerId, 'w-old')
+      assert.match(error.message, /workspace 'w-old' already accounts it/)
+      return true
+    })
+    assert.deepEqual(fixture.oldWorkspace.sessionIds, [fixture.id])
+    assert.deepEqual(fixture.newWorkspace.sessionIds, [])
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('0.4 move restores the source accounting when the target attach is refused', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const modern = modernRegistryFor([fixture.oldWorkspace, fixture.newWorkspace])
+    const calls = []
+    const target = modern.byId.get('w-new')
+    target.attachSession = async (sessionId) => {
+      calls.push(['attach', sessionId])
+      const error = new Error(`cannot attach session '${sessionId}': workspace 'w-old' already accounts it`)
+      error.name = 'WorkspaceSessionOwnedError'
+      error.code = 'WORKSPACE_SESSION_OWNED'
+      throw error
+    }
+    const source = modern.byId.get('w-old')
+    const detach = source.detachSession
+    source.detachSession = async (sessionId) => {
+      calls.push(['detach', sessionId])
+      return detach.call(source, sessionId)
+    }
+    const ctx = { ...fixture.ctx, workspaceRegistry: modern.registry }
+    const service = createService(ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    const result = await service.move([fixture.id], 'w-new')
+    assert.equal(result.totals.failed, 1)
+    assert.equal(result.results[0].error.code, 'WORKSPACE_SESSION_OWNED')
+    assert.deepEqual(calls, [
+      ['detach', fixture.id],
+      ['attach', fixture.id],
+    ])
+    // The refused attach must not strand the session ungrouped.
+    assert.deepEqual(fixture.oldWorkspace.sessionIds, [fixture.id])
+    assert.deepEqual(fixture.newWorkspace.sessionIds, [])
+    assert.ok(await currentLogFile(fixture.sourceDir), 'bytes rolled back to the source directory')
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('0.3 move keeps the attach-then-detach order', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const calls = []
+    for (const legacy of [fixture.oldWorkspace, fixture.newWorkspace]) {
+      const attach = legacy.attachSession
+      const detach = legacy.detachSession
+      legacy.attachSession = async (sessionId) => {
+        calls.push(['attach', legacy.id, sessionId])
+        return attach.call(legacy, sessionId)
+      }
+      legacy.detachSession = async (sessionId) => {
+        calls.push(['detach', legacy.id, sessionId])
+        return detach.call(legacy, sessionId)
+      }
+    }
+    const service = createService(fixture.ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    const result = await service.move([fixture.id], 'w-new')
+    assert.equal(result.totals.succeeded, 1, JSON.stringify(result))
+    assert.deepEqual(calls, [
+      ['attach', 'w-new', fixture.id],
+      ['detach', 'w-old', fixture.id],
+    ])
   } finally {
     await rm(fixture.base, { recursive: true, force: true })
   }
@@ -592,6 +732,85 @@ test('a live subagent refuses the whole family before any byte moves', { skip: !
     assert.equal(result.results[0].error.details?.sessionId, fixture.subId)
     assert.ok(await currentLogFile(fixture.rootDir), 'the root stays put when the family cannot move')
     assert.deepEqual(fixture.newWorkspace.sessionIds, [])
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('0.4: a root and its subagent descendants move as one family, detaching the source first', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeLineageFixture()
+  try {
+    const modern = modernRegistryFor([fixture.workspace, fixture.newWorkspace], [fixture.rootId])
+    const calls = []
+    for (const id of ['w', 'w-new']) {
+      const entity = modern.byId.get(id)
+      const attach = entity.attachSession
+      const detach = entity.detachSession
+      entity.attachSession = async (sessionId) => {
+        calls.push(['attach', id, sessionId])
+        return attach.call(entity, sessionId)
+      }
+      entity.detachSession = async (sessionId) => {
+        calls.push(['detach', id, sessionId])
+        return detach.call(entity, sessionId)
+      }
+    }
+    const ctx = { ...fixture.ctx, workspaceRegistry: modern.registry }
+    const service = createService(ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    const result = await service.move([fixture.rootId], 'w-new')
+    assert.equal(result.totals.succeeded, 1, JSON.stringify(result))
+    assert.equal(result.results[0].family, 2)
+    assert.deepEqual(fixture.workspace.sessionIds, [fixture.forkId], 'only the ordinary fork stays behind')
+    assert.deepEqual([...fixture.newWorkspace.sessionIds].sort(), [fixture.rootId, fixture.subId].sort())
+    for (const member of [fixture.rootId, fixture.subId]) {
+      assert.deepEqual(
+        calls.filter((call) => call[2] === member),
+        [
+          ['detach', 'w', member],
+          ['attach', 'w-new', member],
+        ],
+        `member ${member} detaches before attaching`,
+      )
+    }
+    assert.equal(calls.length, 4, 'the fork is never touched')
+    const movedRoot = await readHeaderOf(join(fixture.root, projectKey(fixture.newCwd), encodeSegment(fixture.rootId)))
+    const movedSub = await readHeaderOf(join(fixture.root, projectKey(fixture.newCwd), encodeSegment(fixture.subId)))
+    assert.equal(movedRoot?.cwd, fixture.newCwd)
+    assert.equal(movedSub?.cwd, fixture.newCwd)
+    assert.equal(movedSub?.parentSession, fixture.rootId, 'lineage survives the move')
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('0.4: moving a session into its own workspace touches no ledger row', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const modern = modernRegistryFor([fixture.oldWorkspace, fixture.newWorkspace])
+    const calls = []
+    for (const id of ['w-old', 'w-new']) {
+      const entity = modern.byId.get(id)
+      const attach = entity.attachSession
+      const detach = entity.detachSession
+      entity.attachSession = async (sessionId) => {
+        calls.push(['attach', id, sessionId])
+        return attach.call(entity, sessionId)
+      }
+      entity.detachSession = async (sessionId) => {
+        calls.push(['detach', id, sessionId])
+        return detach.call(entity, sessionId)
+      }
+    }
+    const ctx = { ...fixture.ctx, workspaceRegistry: modern.registry }
+    const service = createService(ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    const result = await service.move([fixture.id], 'w-old')
+    assert.equal(result.totals.succeeded, 1, JSON.stringify(result))
+    assert.equal(result.results[0].alreadyThere, true)
+    assert.deepEqual(calls, [], 'same-workspace move must not detach or re-attach')
+    assert.deepEqual(fixture.oldWorkspace.sessionIds, [fixture.id])
+    assert.deepEqual(fixture.newWorkspace.sessionIds, [])
+    assert.ok(await currentLogFile(fixture.sourceDir))
+    assert.equal(await currentLogFile(join(fixture.root, projectKey(fixture.newCwd), fixture.id)), undefined)
   } finally {
     await rm(fixture.base, { recursive: true, force: true })
   }
