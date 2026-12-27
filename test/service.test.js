@@ -234,6 +234,68 @@ function makeRegistry(workspaces, archived = [], options = {}) {
   return registry
 }
 
+/**
+ * Rewrap 0.3-shaped workspaces as the 0.4 host serves them: no `path` /
+ * `status()` on the entity, a `defaultEnvironmentId` instead, and the
+ * directory facts answered by `registry.environments`.
+ */
+function modernRegistryFor(workspaces, archived = [], options = {}) {
+  let archivedIds = [...archived]
+  const environments = []
+  const byId = new Map()
+  for (const legacy of workspaces) {
+    const environmentId = `env-${legacy.id}`
+    const environment = {
+      id: environmentId,
+      resources: [{ kind: 'dir', path: legacy.path }],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    }
+    environments.push(environment)
+    const entity = {
+      id: legacy.id,
+      title: legacy.title,
+      defaultEnvironmentId: environmentId,
+      get sessionIds() {
+        return legacy.sessionIds
+      },
+      attachSession: (sessionId) => legacy.attachSession(sessionId),
+      detachSession: (sessionId) => legacy.detachSession(sessionId),
+    }
+    byId.set(entity.id, entity)
+  }
+  const unavailablePaths = options.unavailable ?? []
+  const envById = new Map(environments.map((environment) => [environment.id, environment]))
+  const registry = {
+    headers: new Map(),
+    environments: {
+      get: (id) => envById.get(id),
+      require: (id) => {
+        const environment = envById.get(id)
+        if (environment === undefined) throw new Error(`ENVIRONMENT_UNKNOWN: ${id}`)
+        return environment
+      },
+      mainDirectory: (id) => {
+        const environment = envById.get(id)
+        if (environment === undefined) throw new Error(`ENVIRONMENT_UNKNOWN: ${id}`)
+        return environment.resources[0].path
+      },
+      unavailable: async (resources) => resources.filter((resource) => unavailablePaths.includes(resource.path)),
+    },
+    get: (id) => byId.get(id),
+    list: () => [...byId.values()],
+    async archiveSession(sessionId) {
+      if (!archivedIds.includes(sessionId)) archivedIds = [...archivedIds, sessionId]
+    },
+    async unarchiveSession(sessionId) {
+      archivedIds = archivedIds.filter((id) => id !== sessionId)
+    },
+  }
+  Object.defineProperty(registry, 'archivedSessionIds', { get: () => archivedIds })
+  Object.defineProperty(registry, 'pinnedSessionIds', { get: () => [] })
+  return { registry, byId }
+}
+
 async function makeFixture(options = {}) {
   if (!HAS_ZSTD) return undefined
   const base = await mkdtemp(join(tmpdir(), 'dsh-session-mng-svc-'))
@@ -290,6 +352,50 @@ test('move relocates a cold session and updates both workspaces', { skip: !HAS_Z
     assert.equal((await readLog(log.path)).filter((line) => line.type !== 'session').length, 2)
     assert.equal(await readFile(join(movedDir, 'extra.txt'), 'utf8'), 'keep')
     assert.equal(await currentLogFile(fixture.sourceDir), undefined)
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('move relocates a cold session on a 0.4-shaped registry (no entity path/status)', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const modern = modernRegistryFor([fixture.oldWorkspace, fixture.newWorkspace])
+    const ctx = { ...fixture.ctx, workspaceRegistry: modern.registry }
+    const service = createService(ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    const result = await service.move([fixture.id], 'w-new')
+    assert.equal(result.totals.succeeded, 1, JSON.stringify(result))
+    assert.equal(result.results[0].cwd.to, fixture.newCwd)
+    assert.deepEqual(fixture.oldWorkspace.sessionIds, [])
+    assert.deepEqual(fixture.newWorkspace.sessionIds, [fixture.id])
+    assert.equal(modern.registry.headers.get(fixture.id).cwd, fixture.newCwd)
+    const movedDir = join(fixture.root, projectKey(fixture.newCwd), fixture.id)
+    const log = await currentLogFile(movedDir)
+    assert.ok(log)
+    const header = (await readLog(log.path))[0]
+    assert.equal(header.cwd, fixture.newCwd)
+    assert.equal(await currentLogFile(fixture.sourceDir), undefined)
+  } finally {
+    await rm(fixture.base, { recursive: true, force: true })
+  }
+})
+
+test('move refuses a 0.4 target whose environment directory is unavailable', { skip: !HAS_ZSTD }, async () => {
+  const fixture = await makeFixture()
+  try {
+    const modern = modernRegistryFor([fixture.oldWorkspace, fixture.newWorkspace], [], {
+      unavailable: [fixture.newCwd],
+    })
+    const ctx = { ...fixture.ctx, workspaceRegistry: modern.registry }
+    const service = createService(ctx, normalizeConfig({ sessionsRoot: fixture.root }))
+    await assert.rejects(
+      service.move([fixture.id], 'w-new'),
+      (error) =>
+        error.code === 'workspace-missing' &&
+        error.status === 409 &&
+        error.details.path === fixture.newCwd,
+    )
+    assert.ok(await currentLogFile(fixture.sourceDir))
   } finally {
     await rm(fixture.base, { recursive: true, force: true })
   }

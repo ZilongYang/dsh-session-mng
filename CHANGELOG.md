@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased — DSH 0.4 兼容
+
+### Fixed
+
+- **适配 DSH 0.4 的 Workspace environments API，同时兼容 0.3**。DSH 0.4 从 `Workspace` 实体上移除了 `path` 与 `status()`：路径改由 `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 给出，目录可用性改由 `environments.unavailable(environment.resources)` 判断。
+  - 新增 `lib/workspace-compat.js`：每次调用按宿主形状特性检测（存在 `environments.mainDirectory` 且有 `defaultEnvironmentId` 走 0.4，否则回退到 0.3 的 `workspace.path` / `workspace.status()`）；未知环境或检测失败报 `missing-dir`，不崩溃也不返回 `undefined` 路径。
+  - `lib/catalog.js`、`lib/state.js`：工作区列表的 `path`/`status` 改由兼容层解析；`workspaceByPath` 只用解析后的路径建索引。
+  - `lib/service.js`：跨工作区移动的目标路径/状态检查、移动结果 `cwd.to`、移动校验与回滚的 `sourcePath`、repair 的 `workspace-missing` 判定与错误详情，全部改走兼容层。
+  - `lib/workspace-sync.js`：`canReconcileMove` 在 0.4（无 `host.rememberSessionPath`、有 `environments`）同样放行并为真；`reconcileMove` 仅在 0.3 才写 `rememberSessionPath`，0.4 走 headers 缓存 + 实体 `attachSession/detachSession`；`findWorkspaceByPath` 用兼容路径匹配。
+  - `npm test`（`node --test`）174/174 全绿（新增 8 条：0.3/0.4 两条分支的 `workspacePath`/`workspaceStatus`、0.4 形状下 catalog/state/overview 一致、repair 可用/缺失、0.4 真实移动与目标缺失拒绝、0.3+0.4 workspace-sync）。
+
 ## 0.2.7 — 2026-12-23
 
 ### Fixed
