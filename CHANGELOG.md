@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — DSH 0.4 兼容
+## 0.2.8 — 2026-12-27
 
 ### Fixed
 
@@ -8,8 +8,19 @@
   - 新增 `lib/workspace-compat.js`：每次调用按宿主形状特性检测（存在 `environments.mainDirectory` 且有 `defaultEnvironmentId` 走 0.4，否则回退到 0.3 的 `workspace.path` / `workspace.status()`）；未知环境或检测失败报 `missing-dir`，不崩溃也不返回 `undefined` 路径。
   - `lib/catalog.js`、`lib/state.js`：工作区列表的 `path`/`status` 改由兼容层解析；`workspaceByPath` 只用解析后的路径建索引。
   - `lib/service.js`：跨工作区移动的目标路径/状态检查、移动结果 `cwd.to`、移动校验与回滚的 `sourcePath`、repair 的 `workspace-missing` 判定与错误详情，全部改走兼容层。
-  - `lib/workspace-sync.js`：`canReconcileMove` 在 0.4（无 `host.rememberSessionPath`、有 `environments`）同样放行并为真；`reconcileMove` 仅在 0.3 才写 `rememberSessionPath`，0.4 走 headers 缓存 + 实体 `attachSession/detachSession`；`findWorkspaceByPath` 用兼容路径匹配。**跨工作区移动在 0.4 上改为先 `source.detachSession(id)` 再 `target.attachSession(id)`**（0.4 的 `attachSession` 会以 `WorkspaceSessionOwnedError`/`WORKSPACE_SESSION_OWNED` 拒绝仍被旧工作区记账的会话），0.3 保持原「先 attach 后 detach」顺序；同一工作区移动只刷新 headers 缓存，不调实体方法；0.4 先 detach 后 attach 被拒时把会话 re-attach 回源工作区，回滚路径在两代上都能把会话还原到源工作区。
-  - `npm test`（`node --test`）**180/180 全绿**（0.4 新增：detach-first 顺序、目标已记账时 `WORKSPACE_SESSION_OWNED` 负例、attach 被拒后源工作区账本还原、0.3 attach-then-detach 不回归、子代理整枝移动逐个成员先 detach 再 attach、同工作区不动账本）。
+  - `lib/workspace-sync.js`：`canReconcileMove` 在 0.4（无 `host.rememberSessionPath`、有 `environments`）同样放行并为真；`reconcileMove` 仅在 0.3 才写 `rememberSessionPath`，0.4 走 headers 缓存 + 实体 `attachSession/detachSession`；`findWorkspaceByPath` 用兼容路径匹配。
+- **DSH 0.4 跨工作区移动报 `WORKSPACE_SESSION_OWNED`**：0.4 的 `attachSession` 会以 `WorkspaceSessionOwnedError`/`WORKSPACE_SESSION_OWNED` 拒绝仍被旧工作区记账的会话，先 attach 后 detach 的顺序直接失败。现在 0.4 上改为**先 `source.detachSession(id)` 再 `target.attachSession(id)`**；0.3 保持原「先 attach 后 detach」顺序；同一工作区移动只刷新 headers 缓存，不调实体方法；0.4 先 detach 后 attach 被拒时把会话 re-attach 回源工作区，回滚路径在两代上都能把会话还原到源工作区。子代理整枝移动时逐个成员先 detach 再 attach。
+  - 新增测试：detach-first 顺序、目标已记账时 `WORKSPACE_SESSION_OWNED` 负例、attach 被拒后源工作区账本还原、0.3 attach-then-detach 不回归、子代理整枝移动逐个成员先 detach 再 attach、同工作区不动账本。
+- **详情页归档/恢复成功后回到会话列表**：归档（成功项 `totals.succeeded > 0`）或恢复成功后回到列表页；失败或部分失败（该条没成功）留在详情页显示错误 toast。归档经由工作树确认框时保留「来自详情页」标记，确认后同样回列表。
+- **详情页已归档会话的按钮由「恢复并打开」改回「恢复」**：点击仅恢复并回到列表，**不关闭设置面板、不自动打开会话**。文案键 `restoreAndOpen` 一并移除。
+
+### Compatibility
+
+- 实测宿主 DSH `0.4.0-rc.1` 桌面版（子龙验收通过）：工作区列表与路径正常、跨工作区移动成功、详情页归档成功回列表、已归档会话按钮「恢复」点击后回到列表且不再关闭设置面板。
+- 宿主兼容声明不变（`engines.dsh` `>=0.2.0-rc.1 <1.0.0-0`）；`dsh.compatibility.dshReleases` 补 `0.4.0-rc.1: compatible`。
+- `npm test`（`node --test`）**186 / 186 全绿**（0.4 兼容 + detach-first + 详情页归档/恢复回列表共新增 20 条）；`node --check` 入口与 `lib` 全部通过。
+- 调查记录：验收期间观察到**归档/恢复时 App 窗口关闭一次**，排查结论是宿主发出的**干净 `exit(0)`**（非插件崩溃、无未捕获异常）；与本插件写操作无关，未在 0.2.8 改动。
+- 相关文档：[docs/RELEASE-CHECKLIST-0.2.8.md](docs/RELEASE-CHECKLIST-0.2.8.md)。
 
 ## 0.2.7 — 2026-12-23
 

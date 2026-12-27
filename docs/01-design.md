@@ -285,3 +285,28 @@ targetDir  = dirname(locate({id, cwd: target.path}))
 ### 14.5 客户端
 
 `overview` 首屏 → 每个展开工作区一页 → 加载更多按 offset 追加；pages 缓存 + rowCache + scopeKey 失效；并发 3。搜索防抖后走 `/search`；选择只允许已加载且展开的行，scope 变化清空；详情用 `/session` 独立取数，不再因刷新清空；`window.focus` 只静默刷 overview。老 Host（`/overview` 404）一次性回退到 `/state`，保留每组 50 条本地窗口与「加载更多」。
+
+## 15. DSH 0.4 兼容与 0.2.8 行为
+
+### 15.1 Workspace environments 兼容层（`lib/workspace-compat.js`）
+
+DSH 0.4 从 `Workspace` 实体移除了 `path` 与 `status()`：工作区主目录改由 `ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)` 给出，目录可用性改由 `environments.unavailable(environment.resources)` 判断。插件不写版本号判断，而是**每次调用按宿主形状特性检测**：
+
+- `workspacePath(registry, workspace)`：`registry.environments.mainDirectory` 是函数且 `workspace.defaultEnvironmentId` 为非空字符串 ⇒ 走 0.4；否则回退 0.3 的 `workspace.path`。环境未知或读取抛错时不崩，继续尝试 `.path`，两者都拿不到才返回 `undefined`（调用方按 `missing-dir` 处理，绝不臆造路径）。
+- `workspaceStatus(registry, workspace)`：0.4 下先 `environments.require(envId)` 取 `resources`，空即 `missing-dir`；`environments.unavailable(resources)` 返回空数组 ⇒ `ok`，否则 `missing-dir`；接口缺失 ⇒ `unknown`；抛错 ⇒ `missing-dir`（与 0.3 `status()` rejection 同义）。0.3 回退 `await workspace.status()`。
+- 调用点：`lib/catalog.js` / `lib/state.js` 的工作区 `path`/`status` 与 `workspaceByPath` 索引；`lib/service.js` 的移动目标路径/状态、`cwd.to`、移动校验与回滚的 `sourcePath`、repair 的 `workspace-missing` 判定；`lib/workspace-sync.js` 的 `canReconcileMove`（0.4 无 `host.rememberSessionPath`、有 `environments` 也放行）、`reconcileMove`（仅 0.3 写 `rememberSessionPath`）、`findWorkspaceByPath`。
+
+### 15.2 跨工作区移动：0.4 先 detach 再 attach
+
+DSH 0.4 的 `attachSession` 会以 `WorkspaceSessionOwnedError` / `WORKSPACE_SESSION_OWNED` 拒绝仍被**其他工作区**记账的会话，所以 0.3 的「先 attach 后 detach」在 0.4 上必败。`reconcileMove()` 按宿主形状选择顺序（`movingNeedsDetachFirst(registry)` 判 `typeof registry?.environments?.mainDirectory === 'function'`）：
+
+- **0.4**：`await source.detachSession(id)` → `await target.attachSession(id)`；attach 仍被拒（并发 attach 等）时把会话 `re-attach` 回 `source` 再抛错，不会留下「既不属源也不属目标」的会话。
+- **0.3**：保持原顺序 `await target.attachSession(id)` → `await source.detachSession(id)`。
+- **同一工作区移动**（`source.id === target.id`）：只刷新 `registry.headers`，不调任何实体方法。
+- 回滚 `rollbackMoveReconcile()` 统一走 `restoreSourceAccounting()`：先幂等 `target.detachSession(id)`，再 `source.attachSession(id)`；两代顺序都能把会话还原到源工作区。子代理整枝移动时逐个成员先 detach 再 attach。
+
+### 15.3 详情页：归档/恢复成功后回列表
+
+- `archiveFromDetail(id)` / `restoreFromDetail(id)`：调用单条归档/恢复，`totals.succeeded > 0` 才 `backToList()`；失败或部分失败留在详情页显示错误 toast。
+- 详情页归档命中工作树安全网时，`archiveScope` 记住 `fromDetail: true`；确认框 `onConfirmed` 在成功（`succeeded > 0`）后同样回列表。
+- 已归档会话的按钮文案由「恢复并打开」(restoreAndOpen) 改回「恢复」(restoreAction)；点击仅恢复并回列表，**不关闭设置面板、不自动打开会话**；`restoreAndOpen` 文案键已移除。
