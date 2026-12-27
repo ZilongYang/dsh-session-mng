@@ -174,7 +174,6 @@ window.__ModuleLoader__.load({
         restoreAction: '恢复',
         restoring: '正在恢复…',
         restoreDone: '已恢复 {n} 个会话。',
-        restoreAndOpen: '恢复并打开',
         stopAndArchive: '停止并归档',
         sessionActive: '会话仍在运行，无法直接归档。',
         sessionRunning: '会话正在运行，请先停止后再操作。',
@@ -373,7 +372,6 @@ window.__ModuleLoader__.load({
         restoreAction: 'Restore',
         restoring: 'Restoring…',
         restoreDone: 'Restored {n} sessions.',
-        restoreAndOpen: 'Restore & open',
         stopAndArchive: 'Stop and archive',
         sessionActive: 'This session is still running and cannot be archived directly.',
         sessionRunning: 'This session is running; stop it before this operation.',
@@ -1507,7 +1505,7 @@ window.__ModuleLoader__.load({
               ? h('button', { type: 'button', className: 'dsm-btn', onClick: () => onOpen(row.id) }, t('open'))
               : null,
             row.archived
-              ? h('button', { type: 'button', className: 'dsm-btn primary', disabled: busy, onClick: () => onRestore(row.id) }, t(canOpen ? 'restoreAndOpen' : 'restoreAction'))
+              ? h('button', { type: 'button', className: 'dsm-btn primary', disabled: busy, onClick: () => onRestore(row.id) }, t('restoreAction'))
               : h('button', { type: 'button', className: 'dsm-btn', disabled: busy, onClick: () => onArchive(row.id) }, t('archiveAction')),
             row.can?.repair === true
               ? h('button', { type: 'button', className: 'dsm-btn', disabled: busy, onClick: () => onRepair(row.id) }, t('repairAttach'))
@@ -2733,7 +2731,7 @@ window.__ModuleLoader__.load({
           try {
             const info = await worktreePreview(ids)
             if (info.supported && (info.totals.worktrees > 0 || info.totals.unknown > 0)) {
-              setArchiveScope({ ids, stopActivity, info })
+              setArchiveScope({ ids, stopActivity, fromDetail: options.fromDetail === true, info })
               return undefined
             }
           } catch {
@@ -2749,7 +2747,7 @@ window.__ModuleLoader__.load({
           setNotice({
             tone: 'warn',
             text: t('sessionActive'),
-            action: { label: t('stopAndArchive'), run: () => void archiveRows(ids, true) },
+            action: { label: t('stopAndArchive'), run: () => void archiveRows(ids, true, { fromDetail: options.fromDetail === true }) },
           })
         }
         return value
@@ -2935,11 +2933,6 @@ window.__ModuleLoader__.load({
         }
       }
 
-      const restoreAndOpen = async (id) => {
-        const value = await restoreRows([id])
-        if (value !== undefined) openSession(id)
-      }
-
       const openDetail = (id) => {
         const page = document.querySelector('.dsm-page')
         const parent = scrollParentOf(page)
@@ -2954,6 +2947,37 @@ window.__ModuleLoader__.load({
           const parent = scrollParentOf(page)
           if (parent !== null && typeof parent.scrollTop === 'number') parent.scrollTop = listScroll.current
         })
+      }
+
+      /**
+       * Whether one batch answered 200 with at least one item that actually
+       * succeeded. Used by the detail view to decide whether to return to the
+       * list after archiving or restoring; a plain transport failure returns
+       * undefined and keeps the user on the detail page with the error toast.
+       */
+      const batchSucceeded = (value) => (value?.totals?.succeeded ?? 0) > 0
+
+      /**
+       * Archive from the detail view. A success returns to the list; a partial
+       * batch (the single detail id failed) or a transport failure stays on
+       * the detail view so the error remains visible. A worktree confirmation
+       * keeps the "came from detail" flag so the confirmed archive also returns.
+       */
+      const archiveFromDetail = async (id) => {
+        const value = await archiveRows([id], false, { fromDetail: true })
+        if (batchSucceeded(value)) backToList()
+        return value
+      }
+
+      /**
+       * Restore an archived session from the detail view. Restoring never opens
+       * the session or closes the settings panel: it only writes the archive
+       * state, and on success returns to the list (sessions).
+       */
+      const restoreFromDetail = async (id) => {
+        const value = await restoreRows([id])
+        if (batchSucceeded(value)) backToList()
+        return value
       }
 
       const toggle = (id) => {
@@ -3037,6 +3061,21 @@ window.__ModuleLoader__.load({
           'div',
           { className: 'dsm-page' },
           h(Notice, { notice, t, onDismiss: () => setNotice(null) }),
+          archiveScope !== null
+            ? h(ArchiveScope, {
+                t,
+                info: archiveScope.info,
+                busy,
+                onCancel: () => setArchiveScope(null),
+                onConfirmed: () => {
+                  const pending = archiveScope
+                  setArchiveScope(null)
+                  void archiveRows(pending.ids, pending.stopActivity === true, { confirmed: true, fromDetail: pending.fromDetail === true }).then((value) => {
+                    if (pending.fromDetail === true && (value?.totals?.succeeded ?? 0) > 0) backToList()
+                  })
+                },
+              })
+            : null,
           h(DetailView, {
             ctx,
             t,
@@ -3050,8 +3089,8 @@ window.__ModuleLoader__.load({
               void refresh()
             },
             onOpen: openSession,
-            onArchive: (id) => void archiveRows([id]),
-            onRestore: (id) => void restoreAndOpen(id),
+            onArchive: (id) => void archiveFromDetail(id),
+            onRestore: (id) => void restoreFromDetail(id),
             onMove: (id, target) => void moveRows([id], target),
             onDelete: (ids) => void deleteRows(ids),
             onRepair: (id) => void repairMisplaced([id]),
@@ -3329,7 +3368,9 @@ window.__ModuleLoader__.load({
               onConfirmed: () => {
                 const pending = archiveScope
                 setArchiveScope(null)
-                void archiveRows(pending.ids, pending.stopActivity === true, { confirmed: true })
+                void archiveRows(pending.ids, pending.stopActivity === true, { confirmed: true }).then((value) => {
+                  if (pending.fromDetail === true && (value?.totals?.succeeded ?? 0) > 0) backToList()
+                })
               },
             })
           : null,

@@ -1300,6 +1300,215 @@ test('opening the detail draws the cached row immediately and Back keeps the pag
   assert.equal(calls.filter((url) => pathOf(url) === '/sessions').length, pageCallsBefore)
 })
 
+test('a detail archive succeeds and returns to the list', async () => {
+  let archiveBodies = 0
+  const calls = installHost(pagedRoutes({
+    '/archive': () => {
+      archiveBodies += 1
+      return { status: 200, value: { totals: { requested: 1, succeeded: 1, failed: 0 }, results: [{ sessionId: 'a', ok: true }] } }
+    },
+  }))
+  const instance = mount(SessionManagerPage, { ctx: { get: () => undefined }, t: smokeT })
+  await instance.flush()
+  collect(instance.element(), Group)[0].props.onOpen('a')
+  await instance.flush()
+  const detail = collect(instance.element(), DetailView)[0]
+  assert.equal(detail.props.row.archived, false)
+  detail.props.onArchive('a')
+  await instance.flush()
+  assert.equal(archiveBodies, 1)
+  assert.equal(calls.some((url) => pathOf(url) === '/archive'), true)
+  assert.equal(collect(instance.element(), DetailView).length, 0)
+  assert.equal(collect(instance.element(), Group).length, 2)
+})
+
+test('a detail archive that fails stays on the detail view with the notice', async () => {
+  let archiveCalls = 0
+  installHost(pagedRoutes({
+    '/archive': () => {
+      archiveCalls += 1
+      return {
+        status: 200,
+        value: {
+          totals: { requested: 1, succeeded: 0, failed: 1 },
+          results: [{ sessionId: 'a', ok: false, error: { code: 'session-active', message: 'running' } }],
+        },
+      }
+    },
+  }))
+  const instance = mount(SessionManagerPage, { ctx: { get: () => undefined }, t: smokeT })
+  await instance.flush()
+  collect(instance.element(), Group)[0].props.onOpen('a')
+  await instance.flush()
+  collect(instance.element(), DetailView)[0].props.onArchive('a')
+  await instance.flush()
+  assert.equal(archiveCalls, 1)
+  assert.equal(collect(instance.element(), DetailView).length, 1)
+  assert.equal(collect(instance.element(), Group).length, 0)
+})
+
+test('a detail archive through the worktree confirmation returns to the list only after confirming', async () => {
+  let archiveCalls = 0
+  installHost(pagedRoutes({
+    '/overview': () => ({ status: 200, value: PAGED_OVERVIEW }),
+    '/blanks': () => ({ status: 200, value: { unarchivedIds: [], archivedIds: [], deletableIds: [] } }),
+    '/sizes': () => ({ status: 200, value: PAGED_SIZES }),
+    '/sessions': (params) => {
+      if (params.get('workspaceId') === 'w1') {
+        return { status: 200, value: { total: 1, offset: 0, hasMore: false, rows: [row('a')] } }
+      }
+      return { status: 200, value: { total: 0, offset: 0, hasMore: false, rows: [] } }
+    },
+    '/session': (params) => ({
+      status: 200,
+      value: {
+        row: row(params.get('id') ?? 'a', { title: 'Detail A' }),
+        capabilities: { title: true, move: true, delete: true },
+        limits: { maxBatch: 50, maxMoveBatch: 20, pageLimitMax: 50 },
+      },
+    }),
+    '/worktrees': () => ({
+      status: 200,
+      value: {
+        supported: true,
+        rows: [{ sessionId: 'a', count: 1, worktrees: [{ path: '/repo/.agents/worktrees/wt', branch: 'feat/x' }], unknown: false }],
+        totals: { sessions: 1, worktrees: 1, unknown: 0 },
+      },
+    }),
+    '/archive': () => {
+      archiveCalls += 1
+      return { status: 200, value: { totals: { requested: 1, succeeded: 1, failed: 0 }, results: [{ sessionId: 'a', ok: true }] } }
+    },
+  }))
+  const instance = mount(SessionManagerPage, { ctx: { get: () => undefined }, t: smokeT })
+  await instance.flush()
+  collect(instance.element(), Group)[0].props.onOpen('a')
+  await instance.flush()
+  const detailBefore = collect(instance.element(), DetailView)[0]
+  assert.equal(detailBefore.props.row.id, 'a')
+  assert.equal(detailBefore.props.row.archived, false)
+  detailBefore.props.onArchive('a')
+  await instance.flush()
+  assert.equal(archiveCalls, 0)
+  // A detail archive that hits the worktree safety net keeps the detail open
+  // until the warning is confirmed; confirming archives and returns to the list.
+  const scope = collect(instance.element(), ArchiveScope)
+  assert.equal(scope.length, 1)
+  scope[0].props.onConfirmed()
+  await instance.flush()
+  assert.equal(archiveCalls, 1)
+  assert.equal(collect(instance.element(), ArchiveScope).length, 0)
+  // After the confirmed archive the page is back on the list (requested "回到会话管理列表页").
+  assert.equal(collect(instance.element(), DetailView).length, 0)
+})
+
+test('a detail restore returns to the list without opening the session or closing settings', async () => {
+  const opened = []
+  let closed = 0
+  let restoreCalls = 0
+  const ctx = {
+    get: (name) => name === 'uiWorkspace'
+      ? { openSession: (id) => opened.push(id) }
+      : undefined,
+  }
+  const routes = pagedRoutes({
+    '/overview': () => ({ status: 200, value: PAGED_OVERVIEW }),
+    '/blanks': () => ({ status: 200, value: { unarchivedIds: [], archivedIds: [], deletableIds: [] } }),
+    '/sizes': () => ({ status: 200, value: PAGED_SIZES }),
+    '/sessions': (params) => {
+      if (params.get('workspaceId') === 'w1') {
+        return { status: 200, value: { total: 1, offset: 0, hasMore: false, rows: [row('a', { archived: true })] } }
+      }
+      return { status: 200, value: { total: 0, offset: 0, hasMore: false, rows: [] } }
+    },
+    '/session': (params) => ({
+      status: 200,
+      value: {
+        row: row(params.get('id') ?? 'a', { title: 'Detail A', archived: true }),
+        capabilities: { title: true, move: true, delete: true },
+        limits: { maxBatch: 50, maxMoveBatch: 20, pageLimitMax: 50 },
+      },
+    }),
+    '/unarchive': () => {
+      restoreCalls += 1
+      return { status: 200, value: { totals: { requested: 1, succeeded: 1, failed: 0 }, results: [{ sessionId: 'a', ok: true }] } }
+    },
+  })
+  installHost(routes)
+  const instance = mount(SessionManagerPage, { ctx, t: smokeT, close: () => { closed += 1 } })
+  await instance.flush()
+  collect(instance.element(), Group)[0].props.onOpen('a')
+  await instance.flush()
+  const detail = collect(instance.element(), DetailView)[0]
+  assert.equal(detail.props.row.id, 'a')
+  assert.equal(detail.props.row.archived, true)
+  const detailButtons = collect(instance.element(), DetailView)
+  assert.equal(detailButtons.length, 1)
+  const labels = collect(instance.element(), 'button')
+    .flatMap((node) => node.children.filter((child) => typeof child === 'string'))
+  assert.equal(labels.includes(smokeT('restoreAndOpen')), false)
+  const t = (key) => key
+  const tree = DetailView({ ...detail.props, t })
+  const labels2 = collect(tree, 'button').flatMap((node) => node.children.filter((child) => typeof child === 'string'))
+  assert.ok(labels2.includes('restoreAction'), 'the archived detail row shows Restore')
+  detail.props.onRestore('a')
+  await instance.flush()
+  assert.equal(restoreCalls, 1)
+  assert.deepEqual(opened, [])
+  assert.equal(closed, 0)
+  assert.equal(collect(instance.element(), DetailView).length, 0)
+  assert.equal(collect(instance.element(), Group).length >= 1, true)
+})
+
+test('a detail restore that fails stays on the detail view', async () => {
+  let restoreCalls = 0
+  installHost(pagedRoutes({
+    '/unarchive': () => {
+      restoreCalls += 1
+      return {
+        status: 200,
+        value: {
+          totals: { requested: 1, succeeded: 0, failed: 1 },
+          results: [{ sessionId: 'a', ok: false, error: { code: 'unsupported-host', message: 'nope' } }],
+        },
+      }
+    },
+  }))
+  const instance = mount(SessionManagerPage, { ctx: { get: () => undefined }, t: smokeT })
+  await instance.flush()
+  collect(instance.element(), Group)[0].props.onOpen('a')
+  await instance.flush()
+  collect(instance.element(), DetailView)[0].props.onRestore('a')
+  await instance.flush()
+  assert.equal(restoreCalls, 1)
+  assert.equal(collect(instance.element(), DetailView).length, 1)
+})
+
+test('the detail view archived button reads restore', () => {
+  const opened = []
+  const ctx = { get: (name) => name === 'uiWorkspace' ? { openSession: (id) => opened.push(id) } : undefined }
+  const props = {
+    ctx,
+    t: smokeT,
+    overview: COMPOSE_OVERVIEW,
+    limits: { maxBatch: 50, maxMoveBatch: 20 },
+    row: { ...row('a'), archived: true, can: { title: false, move: false, delete: false } },
+    busy: false,
+    onBack() {},
+    onChanged() {},
+    onOpen() {},
+    onArchive() {},
+    onRestore() {},
+    onMove() {},
+    onDelete() {},
+  }
+  const tree = DetailView(props)
+  const buttons = collect(tree, 'button')
+  const labels = buttons.flatMap((node) => node.children.filter((child) => typeof child === 'string'))
+  assert.ok(labels.includes(smokeT('restoreAction')))
+  assert.equal(labels.includes(smokeT('restoreAndOpen')), false)
+})
+
 test('toggling subagents re-fetches overview, sizes and pages with the new flag', async () => {
   const calls = installHost(pagedRoutes())
   const instance = mount(SessionManagerPage, { ctx: { get: () => undefined }, t: smokeT })
